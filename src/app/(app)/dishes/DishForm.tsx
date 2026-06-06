@@ -3,6 +3,7 @@
 import { useState } from 'react'
 import { createClient } from '@/lib/supabase/client'
 import { addDish, updateDish } from '@/lib/actions/dishes'
+import { useApp } from '@/lib/app-context'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -15,6 +16,9 @@ type Props = {
 }
 
 export function DishForm({ dish, onClose }: Props) {
+  const { t } = useApp()
+  const f = t.dishForm
+
   const [name, setName] = useState(dish?.name ?? '')
   const [calories, setCalories] = useState(dish?.calories?.toString() ?? '')
   const [protein, setProtein] = useState(dish?.protein?.toString() ?? '')
@@ -72,7 +76,7 @@ export function DishForm({ dish, onClose }: Props) {
       }
       onClose()
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Ошибка')
+      setError(err instanceof Error ? err.message : f.error)
     } finally {
       setLoading(false)
     }
@@ -80,16 +84,11 @@ export function DishForm({ dish, onClose }: Props) {
 
   return (
     <form onSubmit={handleSubmit} className="space-y-4">
-      {/* Фото */}
       <div className="flex flex-col items-center gap-2">
         <label htmlFor="photo" className="cursor-pointer">
           {photoPreview ? (
             <div className="relative">
-              <img
-                src={photoPreview}
-                alt="preview"
-                className="h-32 w-32 rounded-xl object-cover border"
-              />
+              <img src={photoPreview} alt="preview" className="h-32 w-32 rounded-xl object-cover border" />
               <button
                 type="button"
                 onClick={(e) => { e.preventDefault(); setPhotoFile(null); setPhotoPreview(null) }}
@@ -108,47 +107,45 @@ export function DishForm({ dish, onClose }: Props) {
         <input id="photo" type="file" accept="image/*" onChange={handlePhoto} className="hidden" />
       </div>
 
-      {/* Название */}
       <div className="space-y-1.5">
-        <Label htmlFor="name">Название блюда</Label>
-        <Input id="name" value={name} onChange={e => setName(e.target.value)} placeholder="Греческий салат" required />
+        <Label htmlFor="name">{f.nameLabel}</Label>
+        <Input id="name" value={name} onChange={e => setName(e.target.value)} placeholder={f.namePlaceholder} required />
       </div>
 
-      {/* КБЖУ на 100г */}
-      <p className="text-xs text-muted-foreground font-medium uppercase tracking-wide">На 100 г</p>
+      <p className="text-xs text-muted-foreground font-medium uppercase tracking-wide">{f.per100}</p>
       <div className="grid grid-cols-2 gap-3">
         <div className="space-y-1.5">
-          <Label htmlFor="calories">Калории (ккал)</Label>
+          <Label htmlFor="calories">{f.calories}</Label>
           <Input id="calories" type="number" min="0" step="0.1" value={calories} onChange={e => setCalories(e.target.value)} placeholder="200" required />
         </div>
         <div className="space-y-1.5">
-          <Label htmlFor="protein">Белки (г)</Label>
+          <Label htmlFor="protein">{f.protein}</Label>
           <Input id="protein" type="number" min="0" step="0.1" value={protein} onChange={e => setProtein(e.target.value)} placeholder="15" required />
         </div>
         <div className="space-y-1.5">
-          <Label htmlFor="fat">Жиры (г)</Label>
+          <Label htmlFor="fat">{f.fat}</Label>
           <Input id="fat" type="number" min="0" step="0.1" value={fat} onChange={e => setFat(e.target.value)} placeholder="10" required />
         </div>
         <div className="space-y-1.5">
-          <Label htmlFor="carbs">Углеводы (г)</Label>
+          <Label htmlFor="carbs">{f.carbs}</Label>
           <Input id="carbs" type="number" min="0" step="0.1" value={carbs} onChange={e => setCarbs(e.target.value)} placeholder="20" required />
         </div>
       </div>
 
       <div className="space-y-1.5">
         <Label htmlFor="gpu">
-          1 штука = <span className="text-muted-foreground font-normal">г</span>
-          <span className="ml-1 text-xs text-muted-foreground">(необов'язково)</span>
+          {f.gramsPerUnit} <span className="text-muted-foreground font-normal">г</span>
+          <span className="ml-1 text-xs text-muted-foreground">{f.optional}</span>
         </Label>
-        <Input id="gpu" type="number" min="1" step="1" value={gramsPerUnit} onChange={e => setGramsPerUnit(e.target.value)} placeholder="напр. 150" />
+        <Input id="gpu" type="number" min="1" step="1" value={gramsPerUnit} onChange={e => setGramsPerUnit(e.target.value)} placeholder={f.gpuPlaceholder} />
       </div>
 
       {error && <p className="text-sm text-destructive">{error}</p>}
 
       <div className="flex gap-2 pt-1">
-        <Button type="button" variant="outline" className="flex-1" onClick={onClose}>Отмена</Button>
+        <Button type="button" variant="outline" className="flex-1" onClick={onClose}>{f.cancel}</Button>
         <Button type="submit" className="flex-1" disabled={loading}>
-          {loading ? 'Сохраняем...' : dish ? 'Сохранить' : 'Добавить'}
+          {loading ? f.saving : dish ? f.save : f.add}
         </Button>
       </div>
     </form>

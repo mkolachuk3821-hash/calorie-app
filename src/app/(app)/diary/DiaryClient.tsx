@@ -8,6 +8,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { Calendar, CalendarDayButton } from '@/components/ui/calendar'
 import { Button } from '@/components/ui/button'
 import { CalendarIcon, Plus, Pencil, Trash2, UtensilsCrossed } from 'lucide-react'
+import { useApp } from '@/lib/app-context'
 import type { FoodEntry, Profile } from '@/types'
 
 type Props = {
@@ -22,14 +23,6 @@ function fmt(date: Date) {
   const m = String(date.getMonth() + 1).padStart(2, '0')
   const d = String(date.getDate()).padStart(2, '0')
   return `${y}-${m}-${d}`
-}
-
-function displayDate(iso: string) {
-  const today = fmt(new Date())
-  const yesterday = fmt(new Date(Date.now() - 86400000))
-  if (iso === today) return 'Сегодня'
-  if (iso === yesterday) return 'Вчера'
-  return new Date(iso + 'T12:00:00').toLocaleDateString('ru', { day: 'numeric', month: 'long' })
 }
 
 type NutrientBarProps = {
@@ -50,16 +43,16 @@ function NutrientBar({ label, eaten, goal, color }: NutrientBarProps) {
         </span>
       </div>
       <div className="h-2 rounded-full bg-muted overflow-hidden">
-        <div
-          className={`h-full rounded-full transition-all ${color}`}
-          style={{ width: `${pct}%` }}
-        />
+        <div className={`h-full rounded-full transition-all ${color}`} style={{ width: `${pct}%` }} />
       </div>
     </div>
   )
 }
 
 export function DiaryClient({ initialEntries, initialDate, profile, initialMarkedDates }: Props) {
+  const { t, lang } = useApp()
+  const d = t.diary
+
   const [date, setDate] = useState(initialDate)
   const [calOpen, setCalOpen] = useState(false)
   const [entries, setEntries] = useState(initialEntries)
@@ -69,6 +62,13 @@ export function DiaryClient({ initialEntries, initialDate, profile, initialMarke
   const [, startTransition] = useTransition()
   const today = fmt(new Date())
   const markedSet = new Set(markedDates)
+
+  function displayDate(iso: string) {
+    if (iso === today) return d.today
+    const yesterday = fmt(new Date(Date.now() - 86400000))
+    if (iso === yesterday) return d.yesterday
+    return new Date(iso + 'T12:00:00').toLocaleDateString(lang === 'uk' ? 'uk' : 'ru', { day: 'numeric', month: 'long' })
+  }
 
   function changeDate(delta: number) {
     const next = fmt(new Date(new Date(date + 'T12:00:00').getTime() + delta * 86400000))
@@ -100,11 +100,11 @@ export function DiaryClient({ initialEntries, initialDate, profile, initialMarke
   }
 
   async function handleDelete(entry: FoodEntry) {
-    if (!confirm('Удалить запись?')) return
+    if (!confirm(d.deleteConfirm)) return
     await deleteFoodEntry(entry.id)
     setEntries(prev => {
       const next = prev.filter(e => e.id !== entry.id)
-      if (next.length === 0) setMarkedDates(m => m.filter(d => d !== date))
+      if (next.length === 0) setMarkedDates(m => m.filter(x => x !== date))
       return next
     })
   }
@@ -131,7 +131,6 @@ export function DiaryClient({ initialEntries, initialDate, profile, initialMarke
 
   return (
     <div className="space-y-4">
-      {/* Переключатель дат */}
       <div className="flex items-center justify-between gap-2">
         <button onClick={() => changeDate(-1)} className="rounded-lg p-2 hover:bg-muted transition-colors">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M15 18l-6-6 6-6"/></svg>
@@ -175,38 +174,54 @@ export function DiaryClient({ initialEntries, initialDate, profile, initialMarke
         </button>
       </div>
 
-      {/* Прогресс-бары */}
       <div className="rounded-xl border bg-card p-4 space-y-3">
-        <NutrientBar label="ккал"  eaten={round(totals.calories)} goal={profile?.goal_calories ?? null} color="bg-orange-400" />
-        <NutrientBar label="белки" eaten={round(totals.protein)}  goal={profile?.goal_protein  ?? null} color="bg-blue-400" />
-        <NutrientBar label="жиры"  eaten={round(totals.fat)}      goal={profile?.goal_fat      ?? null} color="bg-yellow-400" />
-        <NutrientBar label="угл"   eaten={round(totals.carbs)}    goal={profile?.goal_carbs    ?? null} color="bg-green-400" />
+        <NutrientBar label={d.nutrients.cal}     eaten={round(totals.calories)} goal={profile?.goal_calories ?? null} color="bg-orange-400" />
+        <NutrientBar label={d.nutrients.protein} eaten={round(totals.protein)}  goal={profile?.goal_protein  ?? null} color="bg-blue-400" />
+        <NutrientBar label={d.nutrients.fat}     eaten={round(totals.fat)}      goal={profile?.goal_fat      ?? null} color="bg-yellow-400" />
+        <NutrientBar label={d.nutrients.carbs}   eaten={round(totals.carbs)}    goal={profile?.goal_carbs    ?? null} color="bg-green-400" />
         {!profile?.goal_calories && (
           <p className="text-xs text-muted-foreground text-center pt-1">
-            Установите нормы в{' '}
-            <a href="/settings" className="underline underline-offset-2">Настройках</a>
+            {d.setGoals}{' '}
+            <a href="/settings" className="underline underline-offset-2">{d.settingsLink}</a>
           </p>
         )}
       </div>
 
-      {/* Список записей */}
       <div className="flex items-center justify-between">
-        <h3 className="font-medium">Съедено</h3>
+        <h3 className="font-medium">{d.eaten}</h3>
         <Button size="sm" onClick={() => { setEditEntry(undefined); setDialogOpen(true) }}>
-          <Plus size={15} className="mr-1" /> Добавить
+          <Plus size={15} className="mr-1" /> {d.add}
         </Button>
       </div>
 
       {entries.length === 0 ? (
         <div className="flex flex-col items-center gap-3 py-12 text-muted-foreground">
           <UtensilsCrossed size={36} strokeWidth={1.2} />
-          <p className="text-sm">Записей нет — добавьте первый приём пищи</p>
+          <p className="text-sm">{d.empty}</p>
         </div>
       ) : (
         <>
+          <div className="rounded-xl bg-muted/50 px-3 py-2.5 grid grid-cols-4 gap-2 text-center">
+            {[
+              { label: d.nutrients.cal,     value: round(totals.calories) },
+              { label: d.nutrients.protein, value: round(totals.protein) },
+              { label: d.nutrients.fat,     value: round(totals.fat) },
+              { label: d.nutrients.carbs,   value: round(totals.carbs) },
+            ].map(({ label, value }) => (
+              <div key={label}>
+                <p className="text-sm font-semibold">{value}</p>
+                <p className="text-xs text-muted-foreground">{label}</p>
+              </div>
+            ))}
+          </div>
+
           <ul className="space-y-2">
-            {entries.map(entry => (
-              <li key={entry.id} className="flex items-center gap-3 rounded-xl border bg-card px-3 py-2.5">
+            {entries.map((entry, i) => (
+              <li
+                key={entry.id}
+                className="flex items-center gap-3 rounded-xl border bg-card px-3 py-2.5 transition-all duration-200 hover:shadow-md hover:-translate-y-0.5 hover:scale-[1.01] animate-in fade-in-0 slide-in-from-bottom-2"
+                style={{ animationDelay: `${i * 40}ms`, animationFillMode: 'both' }}
+              >
                 {entry.dish?.photo_url ? (
                   <img src={entry.dish.photo_url} alt={entry.dish.name} className="h-11 w-11 shrink-0 rounded-lg object-cover" />
                 ) : (
@@ -218,7 +233,7 @@ export function DiaryClient({ initialEntries, initialDate, profile, initialMarke
                   <p className="text-sm font-medium truncate">{entry.dish?.name ?? entry.entry_name ?? '—'}</p>
                   <div className="flex flex-wrap gap-x-2 text-xs text-muted-foreground">
                     {entry.dish_id && <span>{entry.grams} г</span>}
-                    <span className="text-foreground font-medium">{round(entry.calories)} ккал</span>
+                    <span className="text-foreground font-medium">{round(entry.calories)} {d.nutrients.cal}</span>
                     <span>Б{round(entry.protein)}</span>
                     <span>Ж{round(entry.fat)}</span>
                     <span>У{round(entry.carbs)}</span>
@@ -244,28 +259,13 @@ export function DiaryClient({ initialEntries, initialDate, profile, initialMarke
               </li>
             ))}
           </ul>
-
-          {/* Итого */}
-          <div className="rounded-xl bg-muted/50 px-3 py-2.5 grid grid-cols-4 gap-2 text-center">
-            {[
-              { label: 'ккал', value: round(totals.calories) },
-              { label: 'белки', value: round(totals.protein) },
-              { label: 'жиры', value: round(totals.fat) },
-              { label: 'угл', value: round(totals.carbs) },
-            ].map(({ label, value }) => (
-              <div key={label}>
-                <p className="text-sm font-semibold">{value}</p>
-                <p className="text-xs text-muted-foreground">{label}</p>
-              </div>
-            ))}
-          </div>
         </>
       )}
 
       <Dialog open={dialogOpen} onOpenChange={open => { if (!open) handleClose() }}>
         <DialogContent className="max-w-sm">
           <DialogHeader>
-            <DialogTitle>{editEntry ? 'Редактировать' : 'Добавить приём пищи'}</DialogTitle>
+            <DialogTitle>{editEntry ? d.editEntry : d.addEntry}</DialogTitle>
           </DialogHeader>
           <AddEntryDialog date={date} editEntry={editEntry} onClose={handleClose} />
         </DialogContent>

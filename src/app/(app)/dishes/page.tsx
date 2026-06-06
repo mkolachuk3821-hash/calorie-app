@@ -1,6 +1,7 @@
 import { createClient } from '@/lib/supabase/server'
 import { getDishes } from '@/lib/actions/dishes'
 import { DishesClient } from './DishesClient'
+import { PageTitle } from '@/components/layout/PageTitle'
 
 export default async function DishesPage() {
   const supabase = await createClient()
@@ -10,7 +11,7 @@ export default async function DishesPage() {
 
   return (
     <div>
-      <h1 className="text-xl font-bold mb-4">База блюд</h1>
+      <PageTitle page="dishes" />
       <DishesClient initialDishes={dishes} userId={user!.id} />
     </div>
   )

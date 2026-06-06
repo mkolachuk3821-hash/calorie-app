@@ -2,6 +2,7 @@
 
 import { createClient } from '@/lib/supabase/server'
 import { revalidatePath } from 'next/cache'
+import type { Dish } from '@/types'
 
 export async function getFoodEntries(date: string) {
   const supabase = await createClient()
@@ -87,6 +88,38 @@ export async function getDatesWithEntries(year: number, month: number): Promise<
     .lt('date', end)
 
   return [...new Set((data ?? []).map(e => e.date))]
+}
+
+export async function getFrequentDishes(limit = 5): Promise<Dish[]> {
+  const supabase = await createClient()
+  const { data: { user } } = await supabase.auth.getUser()
+  if (!user) return []
+
+  const { data: entries } = await supabase
+    .from('food_entries')
+    .select('dish_id')
+    .eq('user_id', user.id)
+    .not('dish_id', 'is', null)
+
+  if (!entries || entries.length === 0) return []
+
+  const counts = new Map<string, number>()
+  for (const e of entries) {
+    if (e.dish_id) counts.set(e.dish_id, (counts.get(e.dish_id) ?? 0) + 1)
+  }
+
+  const topIds = [...counts.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, limit)
+    .map(([id]) => id)
+
+  const { data: dishes } = await supabase
+    .from('dishes')
+    .select('*')
+    .in('id', topIds)
+
+  const dishMap = new Map((dishes ?? []).map((d: Dish) => [d.id, d]))
+  return topIds.map(id => dishMap.get(id)).filter(Boolean) as Dish[]
 }
 
 export async function deleteFoodEntry(id: string) {

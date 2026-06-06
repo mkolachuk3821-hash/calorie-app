@@ -2,6 +2,7 @@ import { createClient } from '@/lib/supabase/server'
 import { getFoodEntries, getDatesWithEntries } from '@/lib/actions/entries'
 import { getProfile } from '@/lib/actions/profile'
 import { DiaryClient } from './DiaryClient'
+import { PageTitle } from '@/components/layout/PageTitle'
 
 export default async function DiaryPage() {
   const supabase = await createClient()
@@ -17,7 +18,7 @@ export default async function DiaryPage() {
 
   return (
     <div>
-      <h1 className="text-xl font-bold mb-4">Дневник</h1>
+      <PageTitle page="diary" />
       <DiaryClient
         initialEntries={entries as any}
         initialDate={todayStr}

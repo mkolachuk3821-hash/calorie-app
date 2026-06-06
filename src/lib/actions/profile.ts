@@ -11,6 +11,27 @@ export async function getProfile() {
   return data
 }
 
+export async function exportUserData() {
+  const supabase = await createClient()
+  const { data: { user } } = await supabase.auth.getUser()
+  if (!user) throw new Error('Unauthorized')
+
+  const [{ data: entries }, { data: dishes }] = await Promise.all([
+    supabase.from('food_entries').select('*, dish:dishes(name)').eq('user_id', user.id).order('date', { ascending: false }),
+    supabase.from('dishes').select('*').eq('user_id', user.id).order('name'),
+  ])
+
+  return {
+    entries: (entries ?? []) as Array<{
+      date: string; dish?: { name: string } | null; entry_name: string | null
+      grams: number; calories: number; protein: number; fat: number; carbs: number
+    }>,
+    dishes: (dishes ?? []) as Array<{
+      name: string; calories: number; protein: number; fat: number; carbs: number; grams_per_unit: number | null
+    }>,
+  }
+}
+
 export async function updateProfile(goals: {
   goal_calories: number
   goal_protein: number

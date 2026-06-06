@@ -7,6 +7,7 @@ import { Input } from '@/components/ui/input'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Search, Plus, Pencil, Trash2, UtensilsCrossed } from 'lucide-react'
+import { useApp } from '@/lib/app-context'
 import type { Dish } from '@/types'
 
 type Props = {
@@ -15,6 +16,9 @@ type Props = {
 }
 
 export function DishesClient({ initialDishes, userId }: Props) {
+  const { t } = useApp()
+  const d = t.dishes
+
   const [dishes, setDishes] = useState(initialDishes)
   const [search, setSearch] = useState('')
   const [formOpen, setFormOpen] = useState(false)
@@ -39,9 +43,9 @@ export function DishesClient({ initialDishes, userId }: Props) {
   }
 
   async function handleDelete(dish: Dish) {
-    if (!confirm(`Удалить «${dish.name}»?`)) return
+    if (!confirm(d.deleteConfirm(dish.name))) return
     await deleteDish(dish.id)
-    setDishes(prev => prev.filter(d => d.id !== dish.id))
+    setDishes(prev => prev.filter(x => x.id !== dish.id))
   }
 
   return (
@@ -52,7 +56,7 @@ export function DishesClient({ initialDishes, userId }: Props) {
           <Input
             value={search}
             onChange={e => handleSearch(e.target.value)}
-            placeholder="Поиск блюда..."
+            placeholder={d.searchPlaceholder}
             className="pl-9"
           />
         </div>
@@ -64,18 +68,18 @@ export function DishesClient({ initialDishes, userId }: Props) {
       {dishes.length === 0 ? (
         <div className="flex flex-col items-center gap-3 py-16 text-muted-foreground">
           <UtensilsCrossed size={40} strokeWidth={1.2} />
-          <p className="text-sm">{search ? 'Ничего не найдено' : 'База блюд пуста — добавьте первое!'}</p>
+          <p className="text-sm">{search ? d.notFound : d.empty}</p>
         </div>
       ) : (
         <ul className="space-y-3">
-          {dishes.map(dish => (
-            <li key={dish.id} className="flex gap-3 rounded-xl border bg-card p-3">
+          {dishes.map((dish, i) => (
+            <li
+              key={dish.id}
+              className="flex gap-3 rounded-xl border bg-card p-3 transition-all duration-200 hover:shadow-md hover:-translate-y-0.5 animate-in fade-in-0 slide-in-from-bottom-2"
+              style={{ animationDelay: `${i * 40}ms`, animationFillMode: 'both' }}
+            >
               {dish.photo_url ? (
-                <img
-                  src={dish.photo_url}
-                  alt={dish.name}
-                  className="h-16 w-16 shrink-0 rounded-lg object-cover"
-                />
+                <img src={dish.photo_url} alt={dish.name} className="h-16 w-16 shrink-0 rounded-lg object-cover" />
               ) : (
                 <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground">
                   <UtensilsCrossed size={20} strokeWidth={1.2} />
@@ -89,7 +93,7 @@ export function DishesClient({ initialDishes, userId }: Props) {
                   <span>Ж {dish.fat}г</span>
                   <span>У {dish.carbs}г</span>
                 </div>
-                <p className="mt-0.5 text-xs text-muted-foreground">на 100 г</p>
+                <p className="mt-0.5 text-xs text-muted-foreground">{d.per100}</p>
               </div>
               {dish.user_id === userId && (
                 <div className="flex flex-col gap-1.5 shrink-0">
@@ -115,7 +119,7 @@ export function DishesClient({ initialDishes, userId }: Props) {
       <Dialog open={formOpen} onOpenChange={open => { if (!open) handleClose() }}>
         <DialogContent className="max-w-sm">
           <DialogHeader>
-            <DialogTitle>{editDish ? 'Редактировать блюдо' : 'Новое блюдо'}</DialogTitle>
+            <DialogTitle>{editDish ? d.editDish : d.newDish}</DialogTitle>
           </DialogHeader>
           <DishForm dish={editDish} onClose={handleClose} />
         </DialogContent>

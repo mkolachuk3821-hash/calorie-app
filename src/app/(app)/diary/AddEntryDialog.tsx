@@ -1,12 +1,13 @@
 'use client'
 
-import { useState, useTransition } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { getDishes } from '@/lib/actions/dishes'
-import { addFoodEntry, updateFoodEntry } from '@/lib/actions/entries'
+import { addFoodEntry, updateFoodEntry, getFrequentDishes } from '@/lib/actions/entries'
+import { useApp } from '@/lib/app-context'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { Search, UtensilsCrossed, ChevronLeft } from 'lucide-react'
+import { Search, UtensilsCrossed, ChevronLeft, Clock } from 'lucide-react'
 import type { Dish, FoodEntry } from '@/types'
 
 type Props = {
@@ -16,32 +17,102 @@ type Props = {
 }
 
 type Step = 'search' | 'grams'
+type Unit = 'г' | 'шт'
+
+function levenshtein(a: string, b: string): number {
+  const m = a.length, n = b.length
+  const dp = Array.from({ length: m + 1 }, (_, i) => [i, ...Array(n).fill(0)])
+  for (let j = 0; j <= n; j++) dp[0][j] = j
+  for (let i = 1; i <= m; i++) {
+    for (let j = 1; j <= n; j++) {
+      dp[i][j] = a[i - 1] === b[j - 1]
+        ? dp[i - 1][j - 1]
+        : 1 + Math.min(dp[i - 1][j], dp[i][j - 1], dp[i - 1][j - 1])
+    }
+  }
+  return dp[m][n]
+}
+
+function findFuzzySuggestion(query: string, allDishes: Dish[]): Dish | null {
+  const q = query.toLowerCase()
+  let best: Dish | null = null
+  let bestScore = Infinity
+  for (const dish of allDishes) {
+    const name = dish.name.toLowerCase()
+    const dist = levenshtein(q, name.slice(0, q.length + 2))
+    const threshold = Math.max(2, Math.floor(q.length * 0.4))
+    if (dist < bestScore && dist <= threshold) {
+      bestScore = dist
+      best = dish
+    }
+  }
+  return best
+}
 
 export function AddEntryDialog({ date, editEntry, onClose }: Props) {
+  const { t } = useApp()
+  const a = t.addEntry
   const [step, setStep] = useState<Step>(editEntry ? 'grams' : 'search')
   const [query, setQuery] = useState('')
   const [dishes, setDishes] = useState<Dish[]>([])
+  const [frequentDishes, setFrequentDishes] = useState<Dish[]>([])
+  const [allDishes, setAllDishes] = useState<Dish[]>([])
+  const [fuzzySuggestion, setFuzzySuggestion] = useState<Dish | null>(null)
   const [selectedDish, setSelectedDish] = useState<Dish | null>(
     editEntry ? (editEntry.dish as Dish) : null
   )
   const [grams, setGrams] = useState(editEntry?.grams?.toString() ?? '')
+  const [unit, setUnit] = useState<Unit>('г')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [, startTransition] = useTransition()
+  const allDishesLoaded = useRef(false)
+
+  useEffect(() => {
+    if (step !== 'search' || editEntry) return
+    // Завантажуємо всі страви один раз для клієнтського пошуку
+    getDishes('').then(all => {
+      setAllDishes(all)
+      allDishesLoaded.current = true
+    })
+    getFrequentDishes(5).then(setFrequentDishes)
+  }, [step, editEntry])
 
   function handleSearch(value: string) {
     setQuery(value)
-    startTransition(async () => {
-      const results = await getDishes(value)
-      setDishes(results)
-    })
+    setFuzzySuggestion(null)
+    if (!value.trim()) {
+      setDishes([])
+      return
+    }
+    const q = value.toLowerCase()
+    const results = allDishes.filter(d => d.name.toLowerCase().includes(q))
+    setDishes(results)
+    if (results.length === 0) {
+      setFuzzySuggestion(findFuzzySuggestion(value, allDishes))
+    }
   }
 
   function selectDish(dish: Dish) {
     setSelectedDish(dish)
+    setUnit('г')
     setGrams(dish.grams_per_unit ? dish.grams_per_unit.toString() : '100')
     setStep('grams')
   }
+
+  function handleUnitChange(newUnit: Unit) {
+    if (!selectedDish?.grams_per_unit) return
+    const val = parseFloat(grams) || 0
+    if (newUnit === 'шт' && unit === 'г') {
+      setGrams(val > 0 ? String(Math.round(val / selectedDish.grams_per_unit)) : '1')
+    } else if (newUnit === 'г' && unit === 'шт') {
+      setGrams(val > 0 ? String(Math.round(val * selectedDish.grams_per_unit)) : selectedDish.grams_per_unit.toString())
+    }
+    setUnit(newUnit)
+  }
+
+  const actualGrams = unit === 'шт' && selectedDish?.grams_per_unit
+    ? (parseFloat(grams) || 0) * selectedDish.grams_per_unit
+    : parseFloat(grams) || 0
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
@@ -50,27 +121,29 @@ export function AddEntryDialog({ date, editEntry, onClose }: Props) {
     setError(null)
     try {
       if (editEntry) {
-        await updateFoodEntry(editEntry.id, parseFloat(grams))
+        await updateFoodEntry(editEntry.id, actualGrams)
       } else {
-        await addFoodEntry(selectedDish.id, date, parseFloat(grams))
+        await addFoodEntry(selectedDish.id, date, actualGrams)
       }
       onClose()
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Ошибка')
+      setError(err instanceof Error ? err.message : 'Помилка')
     } finally {
       setLoading(false)
     }
   }
 
-  const gramsNum = parseFloat(grams) || 0
-  const preview = selectedDish && gramsNum > 0 ? {
-    calories: Math.round(selectedDish.calories * gramsNum / 100 * 10) / 10,
-    protein:  Math.round(selectedDish.protein  * gramsNum / 100 * 10) / 10,
-    fat:      Math.round(selectedDish.fat      * gramsNum / 100 * 10) / 10,
-    carbs:    Math.round(selectedDish.carbs    * gramsNum / 100 * 10) / 10,
+  const preview = selectedDish && actualGrams > 0 ? {
+    calories: Math.round(selectedDish.calories * actualGrams / 100 * 10) / 10,
+    protein:  Math.round(selectedDish.protein  * actualGrams / 100 * 10) / 10,
+    fat:      Math.round(selectedDish.fat      * actualGrams / 100 * 10) / 10,
+    carbs:    Math.round(selectedDish.carbs    * actualGrams / 100 * 10) / 10,
   } : null
 
   if (step === 'search') {
+    const showFrequent = query.length === 0 && frequentDishes.length > 0
+    const showResults = query.length > 0
+
     return (
       <div className="space-y-3">
         <div className="relative">
@@ -79,39 +152,97 @@ export function AddEntryDialog({ date, editEntry, onClose }: Props) {
             autoFocus
             value={query}
             onChange={e => handleSearch(e.target.value)}
-            placeholder="Поиск блюда..."
+            placeholder={a.searchPlaceholder}
             className="pl-9"
           />
         </div>
-        <ul className="max-h-72 overflow-y-auto space-y-1 -mx-1">
-          {dishes.length === 0 && query.length === 0 && (
-            <p className="py-8 text-center text-sm text-muted-foreground">Начните вводить название</p>
-          )}
-          {dishes.length === 0 && query.length > 0 && (
-            <p className="py-8 text-center text-sm text-muted-foreground">Ничего не найдено</p>
-          )}
-          {dishes.map(dish => (
-            <li key={dish.id}>
-              <button
-                type="button"
-                onClick={() => selectDish(dish)}
-                className="flex w-full items-center gap-3 rounded-lg px-2 py-2 hover:bg-muted text-left transition-colors"
-              >
-                {dish.photo_url ? (
-                  <img src={dish.photo_url} alt={dish.name} className="h-10 w-10 rounded-md object-cover shrink-0" />
-                ) : (
-                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
-                    <UtensilsCrossed size={16} />
+
+        {showFrequent && (
+          <div>
+            <p className="mb-1.5 flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+              <Clock size={12} /> {a.frequentLabel}
+            </p>
+            <ul className="space-y-1 -mx-1">
+              {frequentDishes.map((dish, i) => (
+                <li key={dish.id} className="animate-in fade-in-0 slide-in-from-bottom-1" style={{ animationDelay: `${i * 30}ms`, animationFillMode: 'both' }}>
+                  <button
+                    type="button"
+                    onClick={() => selectDish(dish)}
+                    className="flex w-full items-center gap-3 rounded-lg px-2 py-2 hover:bg-muted text-left transition-all duration-150 hover:scale-[1.01] active:scale-[0.99]"
+                  >
+                    {dish.photo_url ? (
+                      <img src={dish.photo_url} alt={dish.name} className="h-10 w-10 rounded-md object-cover shrink-0" />
+                    ) : (
+                      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
+                        <UtensilsCrossed size={16} />
+                      </div>
+                    )}
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium truncate">{dish.name}</p>
+                      <p className="text-xs text-muted-foreground">{dish.calories} ккал · Б{dish.protein} Ж{dish.fat} У{dish.carbs} на 100г</p>
+                    </div>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+
+        {showResults && (
+          <ul className="max-h-72 overflow-y-auto space-y-1 -mx-1">
+            {dishes.length === 0 && !fuzzySuggestion && (
+              <p className="py-8 text-center text-sm text-muted-foreground">{a.notFound}</p>
+            )}
+            {dishes.length === 0 && fuzzySuggestion && (
+              <div className="py-3 space-y-2">
+                <p className="text-center text-sm text-muted-foreground">{a.notFound}</p>
+                <p className="text-center text-xs text-muted-foreground">{a.didYouMean}</p>
+                <button
+                  type="button"
+                  onClick={() => selectDish(fuzzySuggestion)}
+                  className="flex w-full items-center gap-3 rounded-lg border border-dashed px-2 py-2 hover:bg-muted text-left transition-all duration-150"
+                >
+                  {fuzzySuggestion.photo_url ? (
+                    <img src={fuzzySuggestion.photo_url} alt={fuzzySuggestion.name} className="h-10 w-10 rounded-md object-cover shrink-0" />
+                  ) : (
+                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
+                      <UtensilsCrossed size={16} />
+                    </div>
+                  )}
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium truncate">{fuzzySuggestion.name}</p>
+                    <p className="text-xs text-muted-foreground">{fuzzySuggestion.calories} ккал · Б{fuzzySuggestion.protein} Ж{fuzzySuggestion.fat} У{fuzzySuggestion.carbs} на 100г</p>
                   </div>
-                )}
-                <div className="min-w-0">
-                  <p className="text-sm font-medium truncate">{dish.name}</p>
-                  <p className="text-xs text-muted-foreground">{dish.calories} ккал · Б{dish.protein} Ж{dish.fat} У{dish.carbs} на 100г</p>
-                </div>
-              </button>
-            </li>
-          ))}
-        </ul>
+                </button>
+              </div>
+            )}
+            {dishes.map((dish, i) => (
+              <li key={dish.id} className="animate-in fade-in-0 slide-in-from-bottom-1" style={{ animationDelay: `${i * 30}ms`, animationFillMode: 'both' }}>
+                <button
+                  type="button"
+                  onClick={() => selectDish(dish)}
+                  className="flex w-full items-center gap-3 rounded-lg px-2 py-2 hover:bg-muted text-left transition-all duration-150 hover:scale-[1.01] active:scale-[0.99]"
+                >
+                  {dish.photo_url ? (
+                    <img src={dish.photo_url} alt={dish.name} className="h-10 w-10 rounded-md object-cover shrink-0" />
+                  ) : (
+                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
+                      <UtensilsCrossed size={16} />
+                    </div>
+                  )}
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium truncate">{dish.name}</p>
+                    <p className="text-xs text-muted-foreground">{dish.calories} ккал · Б{dish.protein} Ж{dish.fat} У{dish.carbs} на 100г</p>
+                  </div>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+
+        {!showFrequent && !showResults && (
+          <p className="py-8 text-center text-sm text-muted-foreground">{a.startTyping}</p>
+        )}
       </div>
     )
   }
@@ -124,7 +255,7 @@ export function AddEntryDialog({ date, editEntry, onClose }: Props) {
           onClick={() => setStep('search')}
           className="flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
         >
-          <ChevronLeft size={16} /> Назад
+          <ChevronLeft size={16} /> {a.back}
         </button>
       )}
 
@@ -139,37 +270,58 @@ export function AddEntryDialog({ date, editEntry, onClose }: Props) {
           )}
           <div>
             <p className="font-medium">{selectedDish.name}</p>
-            <p className="text-xs text-muted-foreground">{selectedDish.calories} ккал на 100г</p>
+            <p className="text-xs text-muted-foreground">{selectedDish.calories} {a.perHundred}</p>
           </div>
         </div>
       )}
 
       <div className="space-y-1.5">
-        <Label htmlFor="grams">Сколько грамм съели?</Label>
+        <div className="flex items-center justify-between">
+          <Label htmlFor="grams">
+            {unit === 'шт' ? a.unitsLabel : a.gramsLabel}
+          </Label>
+          {selectedDish?.grams_per_unit && !editEntry && (
+            <div className="flex rounded-lg border overflow-hidden text-xs">
+              {(['г', 'шт'] as Unit[]).map(u => (
+                <button
+                  key={u}
+                  type="button"
+                  onClick={() => handleUnitChange(u)}
+                  className={`px-3 py-1 transition-colors ${unit === u ? 'bg-primary text-primary-foreground' : 'hover:bg-muted'}`}
+                >
+                  {u}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
         <Input
           id="grams"
           autoFocus
           type="number"
-          min="1"
-          step="1"
+          min="0.1"
+          step={unit === 'шт' ? '1' : '0.1'}
           value={grams}
           onChange={e => setGrams(e.target.value)}
-          placeholder="150"
+          placeholder={unit === 'шт' ? '1' : '150'}
           required
         />
+        {unit === 'шт' && selectedDish?.grams_per_unit && actualGrams > 0 && (
+          <p className="text-xs text-muted-foreground">= {actualGrams} г</p>
+        )}
       </div>
 
       {preview && (
         <div className="rounded-xl bg-muted/50 px-3 py-2.5 grid grid-cols-4 gap-2 text-center">
-          {[
-            { label: 'ккал', value: preview.calories },
-            { label: 'белки', value: preview.protein },
-            { label: 'жиры', value: preview.fat },
-            { label: 'угл', value: preview.carbs },
-          ].map(({ label, value }) => (
-            <div key={label}>
+          {([
+            { key: 'cal', value: preview.calories },
+            { key: 'protein', value: preview.protein },
+            { key: 'fat', value: preview.fat },
+            { key: 'carbs', value: preview.carbs },
+          ] as const).map(({ key, value }) => (
+            <div key={key}>
               <p className="text-sm font-semibold">{value}</p>
-              <p className="text-xs text-muted-foreground">{label}</p>
+              <p className="text-xs text-muted-foreground">{t.diary.nutrients[key]}</p>
             </div>
           ))}
         </div>
@@ -178,9 +330,9 @@ export function AddEntryDialog({ date, editEntry, onClose }: Props) {
       {error && <p className="text-sm text-destructive">{error}</p>}
 
       <div className="flex gap-2">
-        <Button type="button" variant="outline" className="flex-1" onClick={onClose}>Отмена</Button>
+        <Button type="button" variant="outline" className="flex-1" onClick={onClose}>{a.cancel}</Button>
         <Button type="submit" className="flex-1" disabled={loading || !grams}>
-          {loading ? 'Сохраняем...' : editEntry ? 'Сохранить' : 'Добавить'}
+          {loading ? a.saving : editEntry ? a.save : a.add}
         </Button>
       </div>
     </form>
